@@ -1,0 +1,16 @@
+# Netlify configuration for this Vite + React app
+# Build command and publish directory for Netlify
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+# Example environment values can be set using Netlify's UI (do NOT commit secrets here).
+# You can set GEMINI_API_KEY in the Netlify site dashboard under Site settings → Build & deploy → Environment.
+[build.environment]
+  # NODE_VERSION = "18"
+  # Example: expose VITE_GEMINI_API_KEY to the build/runtime (set value in Netlify UI; do NOT commit secrets)
+  # VITE_GEMINI_API_KEY = "set-in-netlify-dashboard"
+
+# Optional: environment for production specifically
+[context.production.environment]
+  # GEMINI_API_KEY = "set-this-in-netlify-dashboard-not-in-repo"

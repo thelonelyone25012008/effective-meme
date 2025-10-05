@@ -1,0 +1,70 @@
+name: Build and deploy to Netlify
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Use Node.js 18
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+
+      - name: Install dependencies
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: npm install
+
+      - name: Build
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: npm run build
+
+      - name: Install Netlify CLI
+        run: npm install -g netlify-cli
+
+      - name: Deploy to Netlify (preview for PRs / prod for main)
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -e
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            PR_NUMBER=${{ github.event.pull_request.number }}
+            echo "Deploying preview for PR #${PR_NUMBER}"
+            netlify deploy --site="$NETLIFY_SITE_ID" --auth="$NETLIFY_AUTH_TOKEN" --dir=dist --message="Preview: PR #${PR_NUMBER}" --json > netlify-deploy.json
+            cat netlify-deploy.json
+            PREVIEW_URL=$(node -e "console.log(require('./netlify-deploy.json').deploy && (require('./netlify-deploy.json').deploy.ssl_url || require('./netlify-deploy.json').deploy.url) || require('./netlify-deploy.json').url)")
+            echo "Preview URL: $PREVIEW_URL"
+
+            # Smoke test the preview URL (fail the job if it's not reachable)
+            echo "Running smoke test against preview URL"
+            curl --fail -sS "$PREVIEW_URL" -o /dev/null
+
+            # Post a comment on the PR with the preview link
+            if [ -n "$PR_NUMBER" ] && [ -n "$GITHUB_TOKEN" ]; then
+              echo "Posting comment to PR #${PR_NUMBER}"
+              curl -s -H "Authorization: Bearer $GITHUB_TOKEN" -H "Content-Type: application/json" \
+                -d "{\"body\":\"Preview deployment: $PREVIEW_URL\"}" \
+                "https://api.github.com/repos/${{ github.repository }}/issues/${PR_NUMBER}/comments"
+            fi
+          else
+            echo "Deploying production for branch: $GITHUB_REF"
+            netlify deploy --site="$NETLIFY_SITE_ID" --auth="$NETLIFY_AUTH_TOKEN" --prod --dir=dist --json > netlify-deploy.json
+            PROD_URL=$(node -e "console.log(require('./netlify-deploy.json').deploy && (require('./netlify-deploy.json').deploy.ssl_url || require('./netlify-deploy.json').deploy.url) || require('./netlify-deploy.json').url)")
+            echo "Production URL: $PROD_URL"
+
+            # Smoke test production URL
+            echo "Running smoke test against production URL"
+            curl --fail -sS "$PROD_URL" -o /dev/null
+          fi
