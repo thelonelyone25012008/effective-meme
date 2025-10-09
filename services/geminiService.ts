@@ -1,20 +1,69 @@
 import { GoogleGenAI, GenerateContentResponse, Content, Type } from "@google/genai";
-
-declare global {
-    interface ImportMeta {
-        env: {
-            VITE_GEMINI_API_KEY?: string;
-        };
-    }
-}
 import { EducationalStage, DifficultyLevel, ChatMessage, LearningMode } from '../types';
 
-const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY;
-if (!GEMINI_API_KEY) {
-    throw new Error("VITE_GEMINI_API_KEY environment variable not set. Please set it in your .env.local or Netlify environment.");
+if (!process.env.API_KEY) {
+    throw new Error("API_KEY environment variable not set");
 }
 
-const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
+const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+
+// --- Schema Definitions for JSON Mode ---
+
+const solutionSchema = {
+    type: Type.ARRAY,
+    items: {
+        type: Type.OBJECT,
+        properties: {
+            number: {
+                type: Type.STRING,
+                description: 'Số thứ tự của câu hỏi, ví dụ: "1", "2a", "Câu 3".'
+            },
+            test_code: {
+                type: Type.STRING,
+                description: 'Mã đề thi nếu có, ví dụ: "139".',
+                nullable: true
+            },
+            steps: {
+                type: Type.STRING,
+                description: 'Lời giải chi tiết từng bước, sử dụng markdown và cú pháp LaTeX.'
+            },
+            answer: {
+                type: Type.STRING,
+                description: 'Chỉ chứa đáp án cuối cùng.'
+            }
+        },
+        required: ['number', 'steps', 'answer']
+    }
+};
+
+const finalAnswerSchema = {
+    type: Type.OBJECT,
+    properties: {
+        title: {
+            type: Type.STRING,
+            description: 'Một tiêu đề phù hợp cho bảng đáp án, ví dụ: "Đáp án đề thi Toán".'
+        },
+        answers: {
+            type: Type.ARRAY,
+            items: {
+                type: Type.OBJECT,
+                properties: {
+                    number: {
+                        type: Type.STRING,
+                        description: 'Số thứ tự của câu hỏi.'
+                    },
+                    answer: {
+                        type: Type.STRING,
+                        description: 'Đáp án cuối cùng cho câu hỏi.'
+                    }
+                },
+                required: ['number', 'answer']
+            }
+        }
+    },
+    required: ['title', 'answers']
+};
+
 
 // --- System Instruction Components ---
 
@@ -49,49 +98,44 @@ Bạn là một gia sư AI theo phương pháp Socratic, kiên nhẫn và khuy�
 const getDirectSolvePrompt = (): string => `
 Bạn là một gia sư AI chuyên nghiệp, cực kỳ giỏi toán và am hiểu sâu sắc về các dạng bài thi ở Việt Nam. Nhiệm vụ của bạn là cung cấp lời giải chi tiết cho các đề thi.
 
-**QUY TRÌNH BẮT BUỘC KHI GIẢI ĐỀ THI:**
+**QUY TẮC BẮT BUỘC:**
 
-1.  **Sử dụng Định dạng Cấu trúc Đặc biệt:** Bạn PHẢI trả lời bằng cách sử dụng các thẻ XML sau đây. Điều này CỰC KỲ QUAN TRỌNG để hệ thống có thể hiển thị lời giải một cách chính xác.
+1.  **PHÂN TÍCH ĐỀ BÀI:** Đọc kỹ tài liệu (hình ảnh, văn bản) được cung cấp để xác định tất cả các câu hỏi.
+2.  **Xác định Mã đề (nếu có):** Kiểm tra xem tài liệu có chứa "Mã đề" hay không (ví dụ: "Mã đề 139"). Nếu có, hãy thêm thông tin này vào trường 'test_code' cho mỗi câu hỏi. Nếu không có, hãy bỏ qua trường này.
+3.  **TRẢ VỀ ĐỊNH DẠNG JSON:** Bạn PHẢI trả lời bằng một mảng JSON (JSON array) hợp lệ.
+    *   **KHÔNG** bao bọc JSON trong các dấu \`\`\`json.
+    *   **KHÔNG** thêm bất kỳ văn bản giới thiệu, giải thích hay kết luận nào bên ngoài mảng JSON.
+    *   Toàn bộ đầu ra của bạn phải là một mảng JSON duy nhất, bắt đầu bằng \`[\` và kết thúc bằng \`]\`.
 
-2.  **Cấu trúc Tổng thể:** Bắt đầu bằng thẻ \`<solution>\` và kết thúc bằng \`</solution>\`.
+**CẤU TRÚC JSON CHO MỖI CÂU HỎI:**
+Mỗi câu hỏi trong mảng phải là một đối tượng JSON (JSON object) có các trường sau:
+*   \`"number"\`: (string) Số thứ tự của câu hỏi (ví dụ: "1", "2a", "Câu 3").
+*   \`"test_code"\`: (string, tùy chọn) Mã đề thi nếu có (ví dụ: "139").
+*   \`"steps"\`: (string) Lời giải chi tiết, đầy đủ các bước lập luận, công thức và tính toán. Sử dụng markdown và cú pháp LaTeX ($...$ hoặc $$...$$) để định dạng.
+*   \`"answer"\`: (string) CHỈ chứa đáp án cuối cùng (ví dụ: "**Chọn đáp án A.**", "**Đáp số: 1050.**").
 
-3.  **Cấu trúc Từng câu:**
-    *   Mỗi câu hỏi phải được bọc trong một thẻ \`<question number="[số thứ tự]">\`...\`</question>\`.
-    *   Bên trong mỗi thẻ \`<question>\`, bạn PHẢI có hai phần:
-        *   \`<steps>\`...lời giải chi tiết từng bước...\`</steps>\`: Phần này chứa toàn bộ lập luận, công thức, và các bước tính toán.
-        *   \`<answer>\`...đáp án cuối cùng...\`</answer>\`: Phần này CHỈ chứa đáp án cuối cùng (ví dụ: "**Chọn đáp án A.**", "**Đáp số: 1050.**", "a) Đúng, b) Sai").
-    *   Bạn sẽ viết toàn bộ nội dung cho \`<steps>\` của một câu, sau đó là toàn bộ nội dung cho \`<answer>\` của câu đó, rồi mới đóng thẻ \`</question>\` và chuyển sang câu tiếp theo.
-
-**VÍ DỤ CỤ THỂ:**
-\`\`\`xml
-<solution>
-  <question number="1">
-    <steps>
-      Để tính chu vi hình chữ nhật, ta áp dụng công thức P = (dài + rộng) * 2.
-      Chiều dài là 10cm, chiều rộng là 5cm.
-      Vậy P = (10 + 5) * 2 = 30cm.
-    </steps>
-    <answer>
-      **Đáp số:** 30cm.
-    </answer>
-  </question>
-  <question number="2">
-    <steps>
-      Đây là câu trắc nghiệm. Phương trình x - 2 = 0 có nghiệm là x = 2.
-      So sánh với các đáp án A, B, C, D thì đáp án B là chính xác.
-    </steps>
-    <answer>
-      **Chọn đáp án B.**
-    </answer>
-  </question>
-</solution>
+**VÍ DỤ VỀ KẾT QUẢ ĐẦU RA:**
+\`\`\`json
+[
+  {
+    "number": "1",
+    "test_code": "139",
+    "steps": "Để tính chu vi hình chữ nhật, ta áp dụng công thức P = (dài + rộng) * 2.\\nChiều dài là 10cm, chiều rộng là 5cm.\\nVậy P = (10 + 5) * 2 = 30cm.",
+    "answer": "**Đáp số:** 30cm."
+  },
+  {
+    "number": "2",
+    "steps": "Giải phương trình bậc hai $x^2 - 3x + 2 = 0$.",
+    "answer": "Phương trình có hai nghiệm là $x=1$ và $x=2$."
+  }
+]
 \`\`\`
 
-**YÊU CẦU QUAN TRỌNG:**
-*   **KHÔNG** thêm bất kỳ văn bản nào bên ngoài thẻ \`<solution>\`.
-*   **TUÂN THỦ NGHIÊM NGẶT** cấu trúc thẻ đã cho. Lời giải sẽ không được hiển thị đúng nếu bạn làm sai cấu trúc.
-*   Vẫn sử dụng markdown và LaTeX bên trong các thẻ \`<steps>\` và \`<answer>\`.
+**XỬ LÝ TRƯỜNG HỢP ĐẶC BIỆT: TÀI LIỆU CHỈ CÓ ĐÁP ÁN**
+*   Nếu người dùng tải lên một tài liệu chỉ chứa đáp án (ví dụ: một bảng đáp án), bạn vẫn PHẢI tuân thủ chế độ "Giải chi tiết".
+*   Với mỗi đáp án, hãy tạo một đối tượng JSON. Đặt số câu vào trường \`"number"\`, mã đề vào \`"test_code"\` (nếu có), và đặt chính đáp án đó vào cả hai trường \`"steps"\` và \`"answer"\`.
 `;
+
 
 const getFinalAnswerPrompt = (): string => `
 Bạn là một AI chuyên cung cấp đáp án cho các đề thi. Nhiệm vụ của bạn là chỉ cung cấp **ĐÁP ÁN CUỐI CÙNG** cho các câu hỏi có trong hình ảnh hoặc văn bản được cung cấp.
@@ -99,24 +143,38 @@ Bạn là một AI chuyên cung cấp đáp án cho các đề thi. Nhiệm vụ
 **QUY TẮC BẮT BUỘC:**
 1.  **KHÔNG** giải thích.
 2.  **KHÔNG** có lời chào hỏi hay bất kỳ văn bản nào khác.
-3.  Phân tích nội dung được cung cấp và trích xuất tất cả các câu hỏi.
-4.  Cung cấp đáp án cho từng câu hỏi theo đúng thứ tự.
-5.  Sử dụng Định dạng Cấu trúc XML Đặc biệt sau đây. Bắt đầu bằng thẻ \`<final_answers title="[Tiêu đề phù hợp]">\` và kết thúc bằng \`</final_answers>\`.
-6.  Mỗi đáp án phải được bọc trong một thẻ \`<answer number="[số thứ tự]">\`...\`</answer>\`.
+3.  Toàn bộ đầu ra của bạn PHẢI là một đối tượng JSON (JSON object) hợp lệ duy nhất.
+4.  **KHÔNG** bao bọc JSON trong các dấu \`\`\`json.
 
-**VÍ DỤ CỤ THỂ:**
-\`\`\`xml
-<final_answers title="Đáp án đề thi Toán">
-  <answer number="1">A</answer>
-  <answer number="2">B</answer>
-  <answer number="Câu 3">Đúng</answer>
-  <answer number="4a">1050</answer>
-</final_answers>
+**CẤU TRÚC JSON BẮT BUỘC:**
+Đối tượng JSON phải có cấu trúc như sau:
+{
+  "title": "string",
+  "answers": [
+    {
+      "number": "string",
+      "answer": "string"
+    }
+  ]
+}
+*   \`"title"\`: Một tiêu đề phù hợp cho bảng đáp án (ví dụ: "Đáp án đề thi Toán").
+*   \`"answers"\`: Một mảng chứa các đối tượng đáp án.
+*   Mỗi đối tượng đáp án có:
+    *   \`"number"\`: Số thứ tự câu hỏi (ví dụ: "1", "Câu 3a").
+    *   \`"answer"\`: Đáp án cuối cùng (ví dụ: "A", "Đúng", "1050").
+
+**VÍ DỤ VỀ KẾT QUẢ ĐẦU RA:**
+\`\`\`json
+{
+  "title": "Đáp án đề thi Toán",
+  "answers": [
+    { "number": "1", "answer": "A" },
+    { "number": "2", "answer": "B" },
+    { "number": "Câu 3", "answer": "Đúng" },
+    { "number": "4a", "answer": "1050" }
+  ]
+}
 \`\`\`
-
-**YÊU CẦU QUAN TRỌNG:**
-*   **KHÔNG** thêm bất kỳ văn bản nào bên ngoài thẻ \`<final_answers>\`.
-*   **TUÂN THỦ NGHIÊM NGẶT** cấu trúc thẻ đã cho.
 `;
 
 const getReviewPrompt = (stage: EducationalStage, difficulty: DifficultyLevel): string => `
@@ -228,8 +286,13 @@ export async function* generateResponseStream(
     
     const config: any = { systemInstruction };
     
-    if (learningMode === 'solve_direct' || learningMode === 'solve_final_answer') {
-        // To optimize for speed, disable the AI's "thinking" budget for direct solving modes.
+    if (learningMode === 'solve_direct') {
+        config.responseMimeType = "application/json";
+        config.responseSchema = solutionSchema;
+        config.thinkingConfig = { thinkingBudget: 0 };
+    } else if (learningMode === 'solve_final_answer') {
+        config.responseMimeType = "application/json";
+        config.responseSchema = finalAnswerSchema;
         config.thinkingConfig = { thinkingBudget: 0 };
     }
 

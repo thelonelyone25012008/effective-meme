@@ -287,33 +287,39 @@ const ChatMessageComponent: React.FC<{ message: ChatMessage }> = ({ message }) =
   const contentParts = pageProcessingText 
     ? message.parts.filter(p => p.text !== pageProcessingText)
     : message.parts;
-
-  return (
-    <div className={`flex ${containerClasses} mb-4`}>
-        {!isUser && (
-            <div className="flex-shrink-0 w-10 h-10 rounded-full bg-primary flex items-center justify-center mr-3 mt-1">
-                <NovaIcon className="w-7 h-7 text-primary-text" />
-            </div>
-        )}
-      <div className={`max-w-2xl p-4 shadow-sm font-sans ${bubbleClasses}`}>
-        {showThinkingIndicator ? (
-            <ThinkingIndicator />
-        ) : pageProcessingText ? (
-            <>
-              <PageProcessingIndicator text={pageProcessingText} />
-              {message.finalAnswers && <FinalAnswerContent finalAnswers={message.finalAnswers} />}
-            </>
-        ) : message.finalAnswers ? (
-            <FinalAnswerContent finalAnswers={message.finalAnswers} />
-        ) : message.solution ? (
-            <SolutionContent solution={message.solution} isStreaming={!!message.isStreaming} />
-        ) : (
-            contentParts.map((part, index) => (
-                <ChatMessageContent key={index} part={part} isStreaming={message.isStreaming} />
-            ))
-        )}
-      </div>
-    </div>
+    
+    return (
+        <div className={`flex ${containerClasses} mb-4`}>
+            {!isUser && (
+                <div className="flex-shrink-0 w-10 h-10 rounded-full bg-primary flex items-center justify-center mr-3 mt-1">
+                    <NovaIcon className="w-7 h-7 text-primary-text" />
+                </div>
+            )}
+          <div className={`max-w-2xl p-4 shadow-sm font-sans ${bubbleClasses}`}>
+            {showThinkingIndicator ? (
+                <ThinkingIndicator />
+            ) : pageProcessingText ? (
+                <>
+                  <PageProcessingIndicator text={pageProcessingText} />
+                  {message.finalAnswers && <FinalAnswerContent finalAnswers={message.finalAnswers} />}
+                </>
+            ) : message.finalAnswers ? (
+                <FinalAnswerContent finalAnswers={message.finalAnswers} />
+            ) : message.solution ? (
+                <SolutionContent solution={message.solution} isStreaming={!!message.isStreaming} />
+            ) : (
+                contentParts.map((part, index) => (
+                    <ChatMessageContent key={index} part={part} isStreaming={message.isStreaming} />
+                ))
+            )}
+            {message.finalAnswers 
+                ? <FinalAnswerContent finalAnswers={message.finalAnswers} /> 
+                : message.solution 
+                    ? <SolutionContent solution={message.solution} isStreaming={!!message.isStreaming} />
+                    : null
+            }
+          </div>
+        </div>
   );
 };
 
