@@ -1,4 +1,6 @@
 
+export type AIProvider = 'gemini' | 'openai' | 'deepseek' | 'deep_thought';
+
 export enum EducationalStage {
   Elementary = 'Tiểu học',
   MiddleSchool = 'Trung học cơ sở',
@@ -28,11 +30,20 @@ export interface Part {
   };
 }
 
-export interface SolvedQuestion {
+export interface SolvedPart {
     number: string;
     steps: string;
     answer: string;
     isComplete: boolean;
+}
+
+export interface SolvedQuestion {
+    number: string;
+    test_code?: string;
+    steps: string;
+    answer: string;
+    isComplete: boolean;
+    parts?: SolvedPart[];
 }
 
 export interface FinalAnswer {
@@ -54,6 +65,7 @@ export interface ChatMessage {
   };
   finalAnswers?: FinalAnswerSet;
   isStreaming?: boolean; // True if the message is actively being streamed
+  provider?: AIProvider; // Track which provider is generating this message
 }
 
 export interface UploadedFile {

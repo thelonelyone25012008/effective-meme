@@ -1,6 +1,7 @@
+
 import React, { useRef, useEffect, useState } from 'react';
-import { ChatMessage, Part, SolvedQuestion, FinalAnswerSet } from '../types';
-import { NovaIcon, CheckCircleIcon } from './Icons';
+import { ChatMessage, Part, SolvedQuestion, FinalAnswerSet, SolvedPart, FinalAnswer } from '../types';
+import { NovaIcon, CheckCircleIcon, ChevronDownIcon } from './Icons';
 
 // This function parses a custom markdown dialect that also supports LaTeX via MathJax.
 // It works by temporarily replacing math and code blocks with unique placeholders,
@@ -54,7 +55,7 @@ const parseMarkdown = (text: string) => {
                 const commitCurrentItem = () => {
                     if (currentItemContent) {
                         const processedItem = processInlineMarkdown(currentItemContent.trim());
-                        listHtml += `<li>${processedItem.replace(/\n/g, '<br />')}</li>`;
+                        listHtml += `<li>${processedItem.replace(/\n/g, ' ')}</li>`;
                         currentItemContent = '';
                     }
                 };
@@ -80,9 +81,9 @@ const parseMarkdown = (text: string) => {
                 return `<${listTag} class="${listClasses}">${listHtml}</${listTag}>`;
             }
 
-            // Handle paragraphs, preserving line breaks
+            // Handle paragraphs, joining internal newlines with a space for natural flow.
             const processedBlock = processInlineMarkdown(block);
-            return `<p class="leading-relaxed">${processedBlock.replace(/\n/g, '<br />')}</p>`;
+            return `<p class="leading-relaxed">${processedBlock.replace(/\n/g, ' ')}</p>`;
         })
         .join('');
 
@@ -170,6 +171,45 @@ const ThinkingIndicator: React.FC = () => {
     );
 };
 
+const multiAIThinkingMessages = [
+    "Gửi yêu cầu đến 3 mô hình AI...",
+    "Gemini, OpenAI, và DeepSeek đang phân tích...",
+    "Tổng hợp và đánh giá các câu trả lời...",
+    "Hoàn thiện câu trả lời cuối cùng...",
+];
+
+const MultiAIThinkingIndicator: React.FC = () => {
+    const [message, setMessage] = useState(multiAIThinkingMessages[0]);
+
+    useEffect(() => {
+        const interval = setInterval(() => {
+            setMessage(prev => {
+                const currentIndex = multiAIThinkingMessages.indexOf(prev);
+                // Stop cycling once it reaches the last message
+                if (currentIndex >= multiAIThinkingMessages.length - 1) {
+                    clearInterval(interval);
+                    return prev;
+                }
+                return multiAIThinkingMessages[currentIndex + 1];
+            });
+        }, 3000); // Slower interval for more complex steps
+
+        return () => clearInterval(interval);
+    }, []);
+
+    return (
+        <div className="flex items-center space-x-2 text-text-secondary/90">
+            <div className="flex items-center space-x-1.5">
+                <div className="w-2 h-2 bg-current rounded-full animate-pulse [animation-delay:-0.3s]"></div>
+                <div className="w-2 h-2 bg-current rounded-full animate-pulse [animation-delay:-0.15s]"></div>
+                <div className="w-2 h-2 bg-current rounded-full animate-pulse"></div>
+            </div>
+            <span className="text-sm transition-opacity duration-300">{message}</span>
+        </div>
+    );
+};
+
+
 const PageProcessingIndicator: React.FC<{ text: string }> = ({ text }) => {
     return (
         <div className="flex items-center space-x-2 text-text-secondary/90 mb-4">
@@ -183,55 +223,164 @@ const PageProcessingIndicator: React.FC<{ text: string }> = ({ text }) => {
     );
 };
 
+const PartDisplay: React.FC<{ part: SolvedPart, isActive: boolean }> = ({ part, isActive }) => {
+    const [isExpanded, setIsExpanded] = useState(isActive);
+    const partRef = useRef<HTMLDivElement>(null);
+    const wasActive = useRef(isActive);
 
-const QuestionDisplay: React.FC<{ question: SolvedQuestion, isActive: boolean }> = ({ question, isActive }) => {
-    const showSteps = !question.isComplete;
-    const questionRef = useRef<HTMLDivElement>(null);
-    
     useEffect(() => {
-        if (questionRef.current && (window as any).MathJax) {
-            (window as any).MathJax.typesetPromise([questionRef.current]);
+        if (partRef.current && (window as any).MathJax?.typesetPromise) {
+            (window as any).MathJax.typesetPromise([partRef.current]);
         }
-    }, [question.steps, question.answer, showSteps]);
-    
+    }, [part.steps, part.answer, isExpanded]);
+
+    useEffect(() => {
+        if (wasActive.current && !isActive) {
+            setIsExpanded(false);
+        } else if (isActive) {
+            setIsExpanded(true);
+        }
+        wasActive.current = isActive;
+    }, [isActive]);
+
     const containerClasses = [
-        'border-b border-border/50 pb-4 mb-4 last:border-b-0 last:pb-0 last:mb-0 transition-all duration-500',
-        question.isComplete ? 'opacity-60' : 'opacity-100',
-        isActive ? 'bg-card-secondary/30 rounded-lg p-3 -m-3' : ''
+        'transition-colors duration-300 rounded-md border border-border',
+        isActive ? 'bg-card-secondary/80' : 'bg-card-secondary/40',
+        part.isComplete && !isExpanded ? 'opacity-80' : ''
     ].join(' ');
 
     return (
-        <div 
-            ref={questionRef} 
-            className={containerClasses}
-        >
-            <div className="flex items-center justify-between mb-2">
-                <h3 className="font-bold text-text-primary">Câu {question.number}</h3>
-                {question.isComplete && <CheckCircleIcon className="w-6 h-6 text-emerald-500" />}
-            </div>
-            <div 
-                className={`grid transition-all duration-500 ease-in-out ${showSteps ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}
+        <div ref={partRef} className={containerClasses}>
+            <button
+                onClick={() => setIsExpanded(!isExpanded)}
+                className="w-full text-left flex items-center justify-between p-2.5 hover:bg-card-secondary/60"
+                aria-expanded={isExpanded}
             >
+                <div className="flex items-center gap-2">
+                   {part.isComplete && <CheckCircleIcon className="w-5 h-5 text-emerald-500" />}
+                   <h4 className="font-semibold text-text-primary text-sm">
+                     Phần {part.number}
+                   </h4>
+                </div>
+                <ChevronDownIcon className={`w-5 h-5 text-text-secondary transition-transform duration-300 shrink-0 ${isExpanded ? 'rotate-180' : ''}`} />
+            </button>
+            <div className={`grid transition-all duration-500 ease-in-out ${isExpanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}>
                 <div className="overflow-hidden">
-                    {question.steps && (
-                        <div className="pl-3 border-l-2 border-primary/50 mb-3" dangerouslySetInnerHTML={parseMarkdown(question.steps)} />
-                    )}
+                    <div className="px-3 pb-3 pt-1">
+                        {part.steps && (
+                            <div className="pl-2.5 border-l-2 border-primary/40 mb-3 text-sm" dangerouslySetInnerHTML={parseMarkdown(part.steps)} />
+                        )}
+                        {part.answer && (
+                            <div>
+                                <h5 className="font-semibold text-text-secondary text-xs mb-1">Đáp án:</h5>
+                                <div className="text-text-primary text-sm" dangerouslySetInnerHTML={parseMarkdown(part.answer)} />
+                            </div>
+                        )}
+                    </div>
                 </div>
             </div>
-            {question.answer && (
-                <div className={`transition-all duration-300 ${!showSteps ? 'font-semibold text-primary' : ''}`} dangerouslySetInnerHTML={parseMarkdown(question.answer)} />
-            )}
         </div>
     );
 };
 
 
+const QuestionDisplay: React.FC<{ question: SolvedQuestion, isActive: boolean, initiallyExpanded: boolean }> = ({ question, initiallyExpanded, isActive }) => {
+    const [isExpanded, setIsExpanded] = useState(initiallyExpanded);
+    const questionRef = useRef<HTMLDivElement>(null);
+    const uniqueId = `${question.test_code || ''}-${question.number}`;
+    const wasActive = useRef(isActive);
+    
+    useEffect(() => {
+        if (questionRef.current && (window as any).MathJax?.typesetPromise) {
+            (window as any).MathJax.typesetPromise([questionRef.current]);
+        }
+    }, [question.steps, question.answer, isExpanded]);
+    
+    useEffect(() => {
+        if (wasActive.current && !isActive) {
+            setIsExpanded(false);
+        } else if (isActive) {
+            setIsExpanded(true);
+        }
+        wasActive.current = isActive;
+    }, [isActive]);
+
+    let activePartIndex = -1;
+    if (isActive && question.parts) {
+        for (let i = question.parts.length - 1; i >= 0; i--) {
+            if (!question.parts[i].isComplete) {
+                activePartIndex = i;
+                break;
+            }
+        }
+    }
+    
+    const containerClasses = [
+        'transition-colors duration-300',
+        isActive ? 'bg-card-secondary/60' : '',
+        question.isComplete && !isExpanded ? 'opacity-70' : ''
+    ].join(' ');
+
+    return (
+        <div ref={questionRef} className={containerClasses}>
+            <button
+                onClick={() => setIsExpanded(!isExpanded)}
+                className="w-full text-left flex items-center justify-between p-3 hover:bg-card-secondary/30"
+                aria-expanded={isExpanded}
+                aria-controls={`solution-content-${uniqueId}`}
+            >
+                <div className="flex items-center gap-3">
+                   {question.isComplete && <CheckCircleIcon className="w-6 h-6 text-emerald-500" />}
+                   <h3 className="font-bold text-text-primary">
+                     {question.test_code && <span className="font-normal text-text-secondary text-sm mr-2">Mã đề {question.test_code}</span>}
+                     Câu {question.number}
+                   </h3>
+                </div>
+                <div className="flex items-center gap-3">
+                    {!isExpanded && (question.steps || (question.parts && question.parts.length > 0)) && (
+                        <div className="text-sm font-medium text-text-secondary">Xem lời giải</div>
+                    )}
+                    <ChevronDownIcon className={`w-5 h-5 text-text-secondary transition-transform duration-300 shrink-0 ${isExpanded ? 'rotate-180' : ''}`} />
+                </div>
+            </button>
+            <div 
+                id={`solution-content-${uniqueId}`}
+                className={`grid transition-all duration-500 ease-in-out ${isExpanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
+            >
+                <div className="overflow-hidden">
+                    <div className="px-4 pb-4 pt-1">
+                        {question.steps && (
+                            <div className="pl-3 border-l-2 border-primary/50 mb-4" dangerouslySetInnerHTML={parseMarkdown(question.steps)} />
+                        )}
+                        
+                        {question.parts && question.parts.length > 0 && (
+                            <div className="space-y-2 my-2">
+                                {question.parts.map((part, index) => (
+                                    <PartDisplay 
+                                        key={part.number || index} 
+                                        part={part}
+                                        isActive={index === activePartIndex}
+                                    />
+                                ))}
+                            </div>
+                        )}
+
+                        {question.answer && (
+                            <div className="mt-4">
+                                <h4 className="font-semibold text-text-secondary text-sm mb-1">Đáp án:</h4>
+                                <div className="text-text-primary" dangerouslySetInnerHTML={parseMarkdown(question.answer)} />
+                            </div>
+                        )}
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+};
+
 const SolutionContent: React.FC<{ solution: { questions: SolvedQuestion[] }, isStreaming: boolean }> = ({ solution, isStreaming }) => {
-    // Only highlight the current question if the response is actively streaming.
-    // FIX: Property 'findLastIndex' does not exist on type 'SolvedQuestion[]'. Replaced with a backwards loop for better compatibility.
     let activeQuestionIndex = -1;
     if (isStreaming) {
-        // Find the last question that is not yet complete.
         for (let i = solution.questions.length - 1; i >= 0; i--) {
             if (!solution.questions[i].isComplete) {
                 activeQuestionIndex = i;
@@ -241,31 +390,49 @@ const SolutionContent: React.FC<{ solution: { questions: SolvedQuestion[] }, isS
     }
 
     return (
-        <div>
+        <div className="border border-border rounded-lg overflow-hidden divide-y divide-border">
             {solution.questions.map((q, index) => (
                 <QuestionDisplay 
-                    key={q.number || index} 
+                    key={`${q.test_code || ''}-${q.number || index}`} 
                     question={q} 
                     isActive={index === activeQuestionIndex}
+                    initiallyExpanded={index === activeQuestionIndex}
                 />
             ))}
         </div>
     );
 };
 
+const FinalAnswerItem: React.FC<{ item: FinalAnswer }> = ({ item }) => {
+    const answerRef = useRef<HTMLSpanElement>(null);
+
+    useEffect(() => {
+        const MathJax = (window as any).MathJax;
+        if (answerRef.current && item.answer && MathJax?.typesetPromise) {
+            MathJax.typesetPromise([answerRef.current]).catch((err: any) => {
+                console.error("MathJax typesetting failed:", err);
+            });
+        }
+    }, [item.answer]);
+
+    return (
+        <div className="flex items-baseline">
+            <span className="font-semibold text-text-secondary mr-2 shrink-0">{item.number}.</span>
+            <span ref={answerRef} className="font-bold text-text-primary" dangerouslySetInnerHTML={parseMarkdown(item.answer)} />
+        </div>
+    );
+};
+
 const FinalAnswerContent: React.FC<{ finalAnswers: FinalAnswerSet }> = ({ finalAnswers }) => {
     if (!finalAnswers || finalAnswers.answers.length === 0) {
-        return null; // Don't render anything if there are no answers yet
+        return null;
     }
     return (
         <div className="w-full">
             <h3 className="font-bold text-lg mb-4 text-center">{finalAnswers.title || "Bảng Đáp Án"}</h3>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-x-6 gap-y-3">
                 {finalAnswers.answers.map((item, index) => (
-                    <div key={index} className="flex items-baseline">
-                        <span className="font-semibold text-text-secondary mr-2">{item.number}.</span>
-                        <span className="font-bold text-text-primary">{item.answer}</span>
-                    </div>
+                    <FinalAnswerItem key={index} item={item} />
                 ))}
             </div>
         </div>
@@ -280,7 +447,19 @@ const ChatMessageComponent: React.FC<{ message: ChatMessage }> = ({ message }) =
     : 'bg-card text-text-primary self-start rounded-t-2xl rounded-br-2xl border border-border';
   const containerClasses = isUser ? 'justify-end' : 'justify-start items-start';
 
-  const showThinkingIndicator = message.role === 'model' && message.isStreaming && (!message.parts.length || !message.parts[0].text) && !message.solution && !message.finalAnswers;
+  const isSolutionEmpty = !message.solution || message.solution.questions.length === 0;
+  const isFinalAnswersEmpty = !message.finalAnswers || message.finalAnswers.answers.length === 0;
+  
+  // A more robust check for any actual content. It checks for non-whitespace text across all parts,
+  // any image data, or any structured solution/answer data. This prevents the thinking indicator
+  // from getting stuck if the stream sends empty initial text chunks.
+  const hasAnyContent = 
+    message.parts.some(p => (p.text && p.text.trim() !== '') || p.inlineData) ||
+    !isSolutionEmpty ||
+    !isFinalAnswersEmpty;
+
+  const showThinkingIndicator = message.role === 'model' && message.isStreaming && !hasAnyContent;
+  
   const pageProcessingText = message.isStreaming && message.parts[0]?.text?.startsWith('Đang xử lý trang') ? message.parts[0].text : null;
 
   // Filter out the processing text part so it's not rendered by ChatMessageContent
@@ -297,11 +476,16 @@ const ChatMessageComponent: React.FC<{ message: ChatMessage }> = ({ message }) =
         )}
       <div className={`max-w-2xl p-4 shadow-sm font-sans ${bubbleClasses}`}>
         {showThinkingIndicator ? (
-            <ThinkingIndicator />
+            message.provider === 'deep_thought' ? <MultiAIThinkingIndicator /> : <ThinkingIndicator />
         ) : pageProcessingText ? (
             <>
               <PageProcessingIndicator text={pageProcessingText} />
-              {message.finalAnswers && <FinalAnswerContent finalAnswers={message.finalAnswers} />}
+              {message.finalAnswers 
+                  ? <FinalAnswerContent finalAnswers={message.finalAnswers} /> 
+                  : message.solution 
+                      ? <SolutionContent solution={message.solution} isStreaming={!!message.isStreaming} />
+                      : null
+              }
             </>
         ) : message.finalAnswers ? (
             <FinalAnswerContent finalAnswers={message.finalAnswers} />

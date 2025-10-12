@@ -2,15 +2,15 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import ChatInput from './components/ChatInput';
 import ChatMessageComponent from './components/ChatMessage';
 import Header from './components/Header';
-import { EducationalStage, DifficultyLevel, ChatMessage, UploadedFile, Part, LearningMode, ThemePalette, User, CustomThemeColors, SolvedQuestion, FinalAnswerSet, FinalAnswer } from './types';
-import { generateResponseStream, generateImage } from './services/geminiService';
+import { EducationalStage, DifficultyLevel, ChatMessage, UploadedFile, Part, LearningMode, ThemePalette, User, CustomThemeColors, SolvedQuestion, FinalAnswerSet, FinalAnswer, SolvedPart, AIProvider } from './types';
+import { generateResponseStream, generateImage } from './services/aiService';
 import ChatWelcomeScreen from './components/ChatWelcomeScreen';
 import CameraCapture from './components/CameraCapture';
 import AuthModal from './components/AuthModal';
 import AuthScreen from './components/AuthScreen';
 import ChangelogModal from './components/ChangelogModal';
 import CustomThemeModal from './components/CustomThemeModal';
-import { hexToRgb } from './utils/color';
+import { hexToRgb, getContrastingTextColor } from './utils/color';
 
 const fileToBase64WithProgress = (file: File, onProgress: (percent: number) => void): Promise<string> => {
     return new Promise((resolve, reject) => {
@@ -63,6 +63,7 @@ const DEFAULT_CUSTOM_THEME: CustomThemeColors = {
 const App: React.FC = () => {
   const [appFlowState, setAppFlowState] = useState<'auth' | 'chat'>('auth');
   const [learningMode, setLearningMode] = useState<LearningMode>('solve_socratic');
+  const [aiProvider, setAiProvider] = useState<AIProvider>('gemini');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [educationalStage, setEducationalStage] = useState<EducationalStage>(EducationalStage.MiddleSchool);
@@ -111,14 +112,22 @@ const App: React.FC = () => {
             root.style.setProperty('--color-text-primary', textRgb);
             root.style.setProperty('--color-primary', primaryRgb);
             
-            // Derived colors (simplified)
-            root.style.setProperty('--color-card', isDark ? '15 23 42' : '255 255 255');
-            // FIX: Corrected RGB value for slate-100 from '241 245 29' to '241 245 249'.
-            root.style.setProperty('--color-card-secondary', isDark ? '30 41 59' : '241 245 249');
-            root.style.setProperty('--color-border', isDark ? '51 65 85' : '226 232 240');
-            root.style.setProperty('--color-text-secondary', isDark ? '148 163 184' : '51 65 85');
-            root.style.setProperty('--color-primary-hover', primaryRgb); // Can be improved
-            root.style.setProperty('--color-primary-text', isDark ? '15 23 42' : '255 255 255');
+            // Derived colors, aligned with the predefined dark theme for consistency
+            root.style.setProperty('--color-card', isDark ? '30 41 59' : '255 255 255');       // slate-800 / white
+            root.style.setProperty('--color-card-secondary', isDark ? '51 65 85' : '241 245 249'); // slate-700 / slate-100
+            root.style.setProperty('--color-border', isDark ? '71 85 105' : '226 232 240');       // slate-600 / slate-200
+            root.style.setProperty('--color-text-secondary', isDark ? '148 163 184' : '51 65 85'); // slate-400 / slate-600
+            root.style.setProperty('--color-primary-hover', primaryRgb); // Simplification: no hover color change
+
+            // Calculate contrasting text color for the primary button
+            const primaryTextColor = getContrastingTextColor(customThemeColors.primary);
+            const primaryTextRgb = hexToRgb(primaryTextColor);
+            if (primaryTextRgb) {
+              root.style.setProperty('--color-primary-text', primaryTextRgb);
+            } else {
+              // Fallback for safety
+              root.style.setProperty('--color-primary-text', isDark ? '15 23 42' : '255 255 255');
+            }
         }
     } else if (themePalette === 'default') {
         const systemTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
@@ -144,12 +153,13 @@ const App: React.FC = () => {
         // Load settings
         const settingsRaw = localStorage.getItem(`nova_settings_${currentUser.username}`);
         if (settingsRaw) {
-            const { stage, difficulty, learningMode: savedMode, theme, customTheme } = JSON.parse(settingsRaw);
+            const { stage, difficulty, learningMode: savedMode, theme, customTheme, provider } = JSON.parse(settingsRaw);
             setEducationalStage(stage || EducationalStage.MiddleSchool);
             setDifficultyLevel(difficulty || DifficultyLevel.Basic);
             setLearningMode(savedMode || 'solve_socratic');
             setThemePalette(theme || 'default');
             setCustomThemeColors(customTheme || DEFAULT_CUSTOM_THEME);
+            setAiProvider(provider || 'gemini');
         } else {
             // Reset to defaults if no settings found
             setEducationalStage(EducationalStage.MiddleSchool);
@@ -157,6 +167,7 @@ const App: React.FC = () => {
             setLearningMode('solve_socratic');
             setThemePalette('default');
             setCustomThemeColors(DEFAULT_CUSTOM_THEME);
+            setAiProvider('gemini');
         }
 
         const chatHistoryRaw = localStorage.getItem(`nova_chat_${currentUser.username}`);
@@ -168,6 +179,7 @@ const App: React.FC = () => {
         setLearningMode('solve_socratic');
         setEducationalStage(EducationalStage.MiddleSchool);
         setDifficultyLevel(DifficultyLevel.Basic);
+        setAiProvider('gemini');
     }
   }, [currentUser]);
 
@@ -189,11 +201,12 @@ const App: React.FC = () => {
             difficulty: difficultyLevel, 
             learningMode: learningMode,
             theme: themePalette,
-            customTheme: customThemeColors
+            customTheme: customThemeColors,
+            provider: aiProvider
         };
         localStorage.setItem(`nova_settings_${currentUser.username}`, JSON.stringify(settings));
     }
-  }, [educationalStage, difficultyLevel, learningMode, themePalette, customThemeColors, currentUser]);
+  }, [educationalStage, difficultyLevel, learningMode, themePalette, customThemeColors, currentUser, aiProvider]);
 
   const handleSignup = async (username: string, password: string) => {
     const usersRaw = localStorage.getItem('nova_users');
@@ -415,27 +428,42 @@ const App: React.FC = () => {
     setIsCameraOpen(false);
   };
   
-  const processRegularStream = async (stream: AsyncGenerator<string>, modelMessageIndex: number) => {
+  const processRegularStream = useCallback(async (stream: AsyncGenerator<string>, modelMessageIndex: number) => {
     const imageGenRegex = /\[GENERATE_IMAGE:\s*"([^"]+)"\]/g;
     let unprocessedText = '';
+    
+    // Throttling state updates
+    let accumulatedChunk = '';
+    let lastUpdateTime = 0;
+    const UPDATE_INTERVAL = 100; // ms
 
-    for await (const chunk of stream) {
-        unprocessedText += chunk;
+    const updateTextInState = (textChunk: string) => {
+        if (!textChunk) return;
         setMessages(prev => {
             const newMessages = [...prev];
             if (modelMessageIndex >= newMessages.length) return prev;
-            
             const updatedMessage = { ...newMessages[modelMessageIndex], parts: [...newMessages[modelMessageIndex].parts], isStreaming: true };
-            
             const textPartIndex = updatedMessage.parts.findIndex(p => p.text !== undefined);
             if (textPartIndex !== -1) {
-                updatedMessage.parts[textPartIndex].text = (updatedMessage.parts[textPartIndex].text || '') + chunk;
+                updatedMessage.parts[textPartIndex].text = (updatedMessage.parts[textPartIndex].text || '') + textChunk;
             } else {
-                updatedMessage.parts.unshift({ text: chunk });
+                updatedMessage.parts.unshift({ text: textChunk });
             }
             newMessages[modelMessageIndex] = updatedMessage;
             return newMessages;
         });
+    };
+
+    for await (const chunk of stream) {
+        unprocessedText += chunk;
+        accumulatedChunk += chunk;
+
+        const now = Date.now();
+        if (now - lastUpdateTime > UPDATE_INTERVAL) {
+            updateTextInState(accumulatedChunk);
+            accumulatedChunk = '';
+            lastUpdateTime = now;
+        }
 
         let match;
         let lastIndex = 0;
@@ -459,6 +487,8 @@ const App: React.FC = () => {
         unprocessedText = unprocessedText.substring(lastIndex);
     }
     
+    updateTextInState(accumulatedChunk); // Final text update
+    
     setMessages(prev => {
         const finalMessages = [...prev];
         if (modelMessageIndex >= finalMessages.length) return prev;
@@ -474,322 +504,310 @@ const App: React.FC = () => {
         finalMessages[modelMessageIndex] = { ...finalModelMessage, parts: newParts, isStreaming: false };
         return finalMessages;
     });
-  };
+  }, []);
 
-    const processSolutionStream = async (stream: AsyncGenerator<string>, modelMessageIndex: number, isAppending: boolean) => {
-        let questionsForThisPage: SolvedQuestion[] = [];
-        let currentQuestion: SolvedQuestion | null = null;
-        let currentTag: 'steps' | 'answer' | null = null;
-        let tagBuffer = "";
+  const processSolutionStream = useCallback(async (stream: AsyncGenerator<string>, modelMessageIndex: number) => {
+      let buffer = "";
+      let questions: SolvedQuestion[] = [];
+      let currentQuestion: SolvedQuestion | null = null;
+      let currentPart: SolvedPart | null = null;
+      let insideTag: 'q_steps' | 'q_answer' | 'p_steps' | 'p_answer' | null = null;
+      const tagRegex = /<(\/)?(question|steps|answer|part)([^>]*)>/g;
+      
+      // Throttling state updates
+      let lastUpdateTime = 0;
+      const UPDATE_INTERVAL = 150; // ms
 
-        const updateState = (isStreaming: boolean) => {
-             setMessages(prev => {
-                const newMessages = [...prev];
-                const modelMessage = newMessages[modelMessageIndex];
-                if (!modelMessage) return prev;
-                
-                if (!modelMessage.solution) {
-                    modelMessage.solution = { questions: [] };
-                }
+      const updateState = (isStreaming: boolean) => {
+          setMessages(prev => {
+              const newMessages = [...prev];
+              const modelMessage = newMessages[modelMessageIndex];
+              if (!modelMessage) return prev;
 
-                // Get questions from other pages by filtering out questions that are on this page
-                const numbersOnThisPage = new Set(questionsForThisPage.map(q => q.number));
-                const questionsFromOtherPages = isAppending 
-                    ? modelMessage.solution.questions.filter(q => !numbersOnThisPage.has(q.number))
-                    : [];
+              const newModelMessage = {
+                  ...modelMessage,
+                  isStreaming: isStreaming,
+                  solution: { questions: [...questions] }
+              };
+              newMessages[modelMessageIndex] = newModelMessage;
+              return newMessages;
+          });
+      };
 
-                // Combine them
-                const finalQuestions = [...questionsFromOtherPages, ...questionsForThisPage];
+      for await (const chunk of stream) {
+          buffer += chunk;
+          let match;
+          let lastIndex = 0;
 
-                // Create a new modelMessage object to ensure re-render
-                const newModelMessage = {
-                    ...modelMessage,
-                    isStreaming: isStreaming,
-                    solution: {
-                        ...modelMessage.solution,
-                        questions: finalQuestions,
-                    }
-                };
-                newMessages[modelMessageIndex] = newModelMessage;
-                return newMessages;
-            });
-        };
+          while ((match = tagRegex.exec(buffer)) !== null) {
+              const textBeforeTag = buffer.substring(lastIndex, match.index);
+              if (textBeforeTag) {
+                  if (currentPart && insideTag === 'p_steps') currentPart.steps += textBeforeTag;
+                  else if (currentPart && insideTag === 'p_answer') currentPart.answer += textBeforeTag;
+                  else if (currentQuestion && insideTag === 'q_steps') currentQuestion.steps += textBeforeTag;
+                  else if (currentQuestion && insideTag === 'q_answer') currentQuestion.answer += textBeforeTag;
+              }
 
-        for await (const chunk of stream) {
-            for (const char of chunk) {
-                if (char === '<') {
-                    tagBuffer = "<";
-                } else if (char === '>' && tagBuffer.startsWith('<')) {
-                    tagBuffer += ">";
-                    const tagContent = tagBuffer.slice(1, -1).trim();
-                    const isClosing = tagContent.startsWith('/');
-                    const [tagName, ...attrs] = (isClosing ? tagContent.slice(1) : tagContent).split(' ');
-                    
-                    if (tagName === 'question') {
-                        if (isClosing) {
-                            if (currentQuestion) {
-                                currentQuestion.isComplete = true;
-                                currentQuestion = null;
-                            }
-                        } else {
-                            if (currentQuestion) {
-                                currentQuestion.isComplete = true;
-                            }
-                            const numberAttr = attrs.join(' ').match(/number="([^"]+)"/);
-                            const number = numberAttr ? numberAttr[1] : (questionsForThisPage.length + 1).toString();
-                            currentQuestion = { number, steps: '', answer: '', isComplete: false };
-                            questionsForThisPage.push(currentQuestion);
-                        }
-                    } else if (tagName === 'steps' || tagName === 'answer') {
-                        currentTag = isClosing ? null : tagName;
-                    }
-                    
-                    tagBuffer = "";
-                } else if (tagBuffer.length > 0) {
-                    tagBuffer += char;
-                } else {
-                    if (currentQuestion && currentTag) {
-                        if (currentTag === 'steps') {
-                            currentQuestion.steps += char;
-                        } else if (currentTag === 'answer') {
-                            currentQuestion.answer += char;
-                        }
-                    }
-                }
-            }
+              const [fullMatch, isClosing, tagName, attrs] = match;
+
+              if (tagName === 'question') {
+                  if (isClosing) {
+                      if (currentQuestion) currentQuestion.isComplete = true;
+                      currentQuestion = null;
+                      currentPart = null;
+                  } else {
+                      if (currentQuestion) currentQuestion.isComplete = true;
+                      const numberAttr = attrs.match(/number="([^"]+)"/);
+                      const testCodeAttr = attrs.match(/test_code="([^"]+)"/);
+                      const number = numberAttr ? numberAttr[1] : `Câu ${questions.length + 1}`;
+                      const test_code = testCodeAttr ? testCodeAttr[1] : undefined;
+                      currentQuestion = { number, test_code, steps: '', answer: '', isComplete: false, parts: [] };
+                      questions.push(currentQuestion);
+                      currentPart = null;
+                  }
+              } else if (tagName === 'part') {
+                  if (isClosing) {
+                      if (currentPart) currentPart.isComplete = true;
+                      currentPart = null;
+                  } else {
+                      if (currentQuestion) {
+                          if (currentPart) currentPart.isComplete = true;
+                          const numberAttr = attrs.match(/number="([^"]+)"/);
+                          const number = numberAttr ? numberAttr[1] : `${(currentQuestion.parts?.length || 0) + 1}`;
+                          currentPart = { number, steps: '', answer: '', isComplete: false };
+                          if (!currentQuestion.parts) currentQuestion.parts = [];
+                          currentQuestion.parts.push(currentPart);
+                      }
+                  }
+              } else if (tagName === 'steps' || tagName === 'answer') {
+                  if (isClosing) {
+                      insideTag = null;
+                  } else {
+                      insideTag = currentPart 
+                          ? (tagName === 'steps' ? 'p_steps' : 'p_answer')
+                          : (tagName === 'steps' ? 'q_steps' : 'q_answer');
+                  }
+              }
+              
+              lastIndex = match.index + fullMatch.length;
+          }
+          
+          buffer = buffer.substring(lastIndex);
+          
+          const now = Date.now();
+          if (now - lastUpdateTime > UPDATE_INTERVAL) {
+              updateState(true);
+              lastUpdateTime = now;
+          }
+      }
+      
+      if (buffer) {
+          if (currentPart && insideTag === 'p_steps') currentPart.steps += buffer;
+          else if (currentPart && insideTag === 'p_answer') currentPart.answer += buffer;
+          else if (currentQuestion && insideTag === 'q_steps') currentQuestion.steps += buffer;
+          else if (currentQuestion && insideTag === 'q_answer') currentQuestion.answer += buffer;
+      }
+      
+      // Finalize the last item once the stream is complete
+      if (currentQuestion) currentQuestion.isComplete = true;
+      if (currentPart) currentPart.isComplete = true;
+
+      updateState(false);
+  }, []);
+
+  const processFinalAnswerStream = useCallback(async (stream: AsyncGenerator<string>, modelMessageIndex: number) => {
+      let buffer = "";
+      let finalAnswerSet: FinalAnswerSet = { title: "Bảng Đáp Án", answers: [] };
+      let currentAnswer: FinalAnswer | null = null;
+      let insideAnswerTag = false;
+      const tagRegex = /<(\/)?(final_answers|answer)([^>]*)>/g;
+      
+      // Throttling state updates
+      let lastUpdateTime = 0;
+      const UPDATE_INTERVAL = 150; // ms
+
+      const updateState = (isStreaming: boolean) => {
+          setMessages(prev => {
+              const newMessages = [...prev];
+              const modelMessage = newMessages[modelMessageIndex];
+              if (!modelMessage) return prev;
+
+              const displayedAnswers = [...finalAnswerSet.answers];
+              if (currentAnswer && !finalAnswerSet.answers.some(a => a.number === currentAnswer!.number)) {
+                  displayedAnswers.push(currentAnswer);
+              }
+
+              const newModelMessage = {
+                  ...modelMessage,
+                  isStreaming: isStreaming,
+                  finalAnswers: { title: finalAnswerSet.title, answers: displayedAnswers }
+              };
+              newMessages[modelMessageIndex] = newModelMessage;
+              return newMessages;
+          });
+      };
+      
+      for await (const chunk of stream) {
+          buffer += chunk;
+          let match;
+          let lastIndex = 0;
+
+          while ((match = tagRegex.exec(buffer)) !== null) {
+              const textBeforeTag = buffer.substring(lastIndex, match.index);
+              if (textBeforeTag && currentAnswer && insideAnswerTag) {
+                  currentAnswer.answer += textBeforeTag;
+              }
+              
+              const [fullMatch, isClosing, tagName, attrs] = match;
+
+              if (tagName === 'final_answers' && !isClosing) {
+                  const titleAttr = attrs.match(/title="([^"]+)"/);
+                  if (titleAttr) finalAnswerSet.title = titleAttr[1];
+              } else if (tagName === 'answer') {
+                  if (isClosing) {
+                      if (currentAnswer) {
+                          const existingIndex = finalAnswerSet.answers.findIndex(a => a.number === currentAnswer!.number);
+                          if (existingIndex !== -1) {
+                              finalAnswerSet.answers[existingIndex] = currentAnswer;
+                          } else {
+                              finalAnswerSet.answers.push(currentAnswer);
+                          }
+                          currentAnswer = null;
+                      }
+                      insideAnswerTag = false;
+                  } else {
+                      if (currentAnswer) {
+                          if (!finalAnswerSet.answers.some(a => a.number === currentAnswer!.number)) {
+                              finalAnswerSet.answers.push(currentAnswer);
+                          }
+                      }
+                      const numberAttr = attrs.match(/number="([^"]+)"/);
+                      const number = numberAttr ? numberAttr[1] : `Câu ${finalAnswerSet.answers.length + 1}`;
+                      
+                      const existing = finalAnswerSet.answers.find(a => a.number === number);
+                      if (existing) {
+                          currentAnswer = existing;
+                      } else {
+                         currentAnswer = { number, answer: '' };
+                      }
+                      insideAnswerTag = true;
+                  }
+              }
+              
+              lastIndex = match.index + fullMatch.length;
+          }
+
+          buffer = buffer.substring(lastIndex);
+          if (buffer && currentAnswer && insideAnswerTag) {
+              currentAnswer.answer += buffer;
+              buffer = "";
+          }
+           
+          const now = Date.now();
+          if (now - lastUpdateTime > UPDATE_INTERVAL) {
             updateState(true);
-        }
+            lastUpdateTime = now;
+          }
+      }
 
-        setMessages(prev => {
-            const finalMessages = [...prev];
-            const modelMessage = finalMessages[modelMessageIndex];
-            if (modelMessage && modelMessage.solution) {
-                const finalQuestions = modelMessage.solution.questions.map(q => ({...q, isComplete: true}));
-                finalMessages[modelMessageIndex] = {
-                    ...modelMessage,
-                    isStreaming: false,
-                    solution: {
-                        ...modelMessage.solution,
-                        questions: finalQuestions,
-                    }
-                };
-            }
-            return finalMessages;
-        });
-    };
+      if (currentAnswer) {
+          if (!finalAnswerSet.answers.some(a => a.number === currentAnswer!.number)) {
+              finalAnswerSet.answers.push(currentAnswer);
+          }
+      }
 
-    const processFinalAnswerStream = async (stream: AsyncGenerator<string>, modelMessageIndex: number, isAppending: boolean) => {
-        let answersForThisPage: FinalAnswer[] = [];
-        let currentAnswer: FinalAnswer | null = null;
-        let currentTag: 'answer' | null = null;
-        let tagBuffer = "";
+      updateState(false);
+  }, []);
 
-        const updateState = (isStreaming: boolean) => {
-             setMessages(prev => {
-                const newMessages = [...prev];
-                const modelMessage = newMessages[modelMessageIndex];
-                if (!modelMessage) return prev;
+  const processSingleRequest = useCallback(async (messagesToSend: ChatMessage[], mode: LearningMode) => {
+      setIsLoading(true);
+      setError(null);
 
-                if (!modelMessage.finalAnswers) {
-                     modelMessage.finalAnswers = { title: 'Bảng Đáp Án', answers: [] };
-                }
-                
-                const numbersOnThisPage = new Set(answersForThisPage.map(a => a.number));
-                const answersFromOtherPages = isAppending 
-                    ? modelMessage.finalAnswers.answers.filter(a => !numbersOnThisPage.has(a.number))
-                    : [];
+      const modelMessageShell: ChatMessage = {
+          id: `model-${Date.now()}`, role: 'model', parts: [], isStreaming: true, provider: aiProvider
+      };
 
-                const finalAnswers = [...answersFromOtherPages, ...answersForThisPage];
-                
-                const newModelMessage = {
-                    ...modelMessage,
-                    isStreaming: isStreaming,
-                    finalAnswers: {
-                        ...modelMessage.finalAnswers,
-                        answers: finalAnswers,
-                    }
-                };
-                
-                newMessages[modelMessageIndex] = newModelMessage;
-                return newMessages;
-            });
-        };
+      if (mode === 'solve_direct') {
+          modelMessageShell.solution = { questions: [] };
+      } else if (mode === 'solve_final_answer') {
+          modelMessageShell.finalAnswers = { title: 'Đang xử lý...', answers: [] };
+      }
+      
+      const messagesWithShell = [...messages, ...messagesToSend];
+      const modelMessageIndex = messagesWithShell.length;
+      setMessages([...messages, ...messagesToSend, modelMessageShell]);
 
-        for await (const chunk of stream) {
-            for (const char of chunk) {
-                if (char === '<') {
-                    tagBuffer = "<";
-                } else if (char === '>' && tagBuffer.startsWith('<')) {
-                    tagBuffer += ">";
-                    const tagContent = tagBuffer.slice(1, -1).trim();
-                    const isClosing = tagContent.startsWith('/');
-                    const [tagName, ...attrs] = (isClosing ? tagContent.slice(1) : tagContent).split(' ');
-                    
-                    if (tagName === 'answer') {
-                        if (isClosing) {
-                           if (currentAnswer) {
-                               const existingIndex = answersForThisPage.findIndex(a => a.number === currentAnswer!.number);
-                               if (existingIndex !== -1) {
-                                   answersForThisPage[existingIndex] = currentAnswer;
-                               } else {
-                                   answersForThisPage.push(currentAnswer);
-                               }
-                           }
-                           currentAnswer = null;
-                           currentTag = null;
-                        } else {
-                            const numberAttr = attrs.join(' ').match(/number="([^"]+)"/);
-                            const number = numberAttr ? numberAttr[1] : `Câu ${answersForThisPage.length + 1}`;
-                            currentAnswer = { number, answer: '' };
-                            currentTag = 'answer';
-                        }
-                    }
-                    tagBuffer = "";
-                } else if (tagBuffer.length > 0) {
-                    tagBuffer += char;
-                } else {
-                    if (currentAnswer && currentTag === 'answer') {
-                       currentAnswer.answer += char;
-                    }
-                }
-            }
-            updateState(true);
-        }
-        updateState(false);
-    };
-
-    const processSingleRequest = async (messagesToSend: ChatMessage[], mode: LearningMode) => {
-        const modelMessageShell: ChatMessage = {
-            id: `model-${Date.now()}`, role: 'model', parts: [], isStreaming: true
-        };
-        if (mode === 'solve_direct') {
-            modelMessageShell.solution = { questions: [] };
-        } else if (mode === 'solve_final_answer') {
-            modelMessageShell.finalAnswers = { title: 'Bảng Đáp Án', answers: [] };
-        }
-        
-        const messagesWithShell = [...messages, modelMessageShell];
-        const modelMessageIndex = messagesWithShell.length - 1;
-        setMessages(messagesWithShell);
-
-        try {
-            const stream = generateResponseStream(messagesToSend, educationalStage, difficultyLevel, mode);
-            if (mode === 'solve_direct') {
-                await processSolutionStream(stream, modelMessageIndex, false);
-            } else if (mode === 'solve_final_answer') {
-                await processFinalAnswerStream(stream, modelMessageIndex, false);
-            }
-            else {
-                await processRegularStream(stream, modelMessageIndex);
-            }
-        } catch (err: any) {
-             console.error("API call failed:", err);
-            const errorMsg = 'Đã có lỗi xảy ra khi giao tiếp với AI. Vui lòng thử lại sau.';
-            setError(errorMsg);
-            setMessages(prev => {
-                const updatedMessages = [...prev];
-                if (updatedMessages[modelMessageIndex]) {
-                    updatedMessages[modelMessageIndex].parts = [{ text: errorMsg }];
-                    updatedMessages[modelMessageIndex].isStreaming = false;
-                }
-                return updatedMessages;
-            });
-        } finally {
-            setIsLoading(false);
-        }
-    };
-
-    const processMultiPageRequest = async (pages: Part[], userPrompt: string, mode: LearningMode) => {
-        const modelMessageShell: ChatMessage = {
-            id: `model-${Date.now()}`, role: 'model', parts: [], isStreaming: true
-        };
-         if (mode === 'solve_final_answer') {
-            modelMessageShell.finalAnswers = { title: 'Bảng Đáp Án', answers: [] };
-        } else if (mode === 'solve_direct') {
-            modelMessageShell.solution = { questions: [] };
-        }
-
-        const initialMessages = [...messages];
-        const modelMessageIndex = initialMessages.length + 1; // +1 for the user message
-        setMessages(prev => [...prev, {id: `user-${Date.now()}`, role: 'user', parts: [...pages, {text: userPrompt}]}, modelMessageShell]);
-
-        try {
-            for (let i = 0; i < pages.length; i++) {
-                const currentPagePart = pages[i];
-                const pagePrompt = userPrompt ? `${userPrompt} (Trang ${i + 1}/${pages.length})` : `Đây là trang ${i + 1}/${pages.length}.`;
-                
-                setMessages(prev => {
-                    const newMessages = [...prev];
-                    if (newMessages[modelMessageIndex]) {
-                        newMessages[modelMessageIndex].parts = [{ text: `Đang xử lý trang ${i + 1}/${pages.length}...` }];
-                    }
-                    return newMessages;
-                });
-                
-                const singlePageMessage: ChatMessage[] = [{ role: 'user', parts: [{ text: pagePrompt }, currentPagePart] }];
-                const stream = generateResponseStream(singlePageMessage, educationalStage, difficultyLevel, mode);
-
-                if (mode === 'solve_final_answer') {
-                    await processFinalAnswerStream(stream, modelMessageIndex, true);
-                } else if (mode === 'solve_direct') {
-                    await processSolutionStream(stream, modelMessageIndex, true);
-                } else {
-                    await processRegularStream(stream, modelMessageIndex);
-                }
-            }
-        } catch (err: any) {
-            console.error("Multi-page API call failed:", err);
-            const errorMsg = 'Đã có lỗi xảy ra trong quá trình xử lý tài liệu. Vui lòng thử lại.';
-            setError(errorMsg);
-            setMessages(prev => {
-                const updatedMessages = [...prev];
-                if (updatedMessages[modelMessageIndex]) {
-                    updatedMessages[modelMessageIndex].parts = [{ text: errorMsg }];
-                }
-                return updatedMessages;
-            });
-        } finally {
-            setMessages(prev => {
-                const finalMessages = [...prev];
-                if (finalMessages[modelMessageIndex]) {
-                    finalMessages[modelMessageIndex].isStreaming = false;
-                    finalMessages[modelMessageIndex].parts = []; // Clear "Processing..." message
-                }
-                return finalMessages;
-            });
-            setIsLoading(false);
-        }
-    };
+      try {
+          const stream = generateResponseStream(messagesToSend, educationalStage, difficultyLevel, mode, aiProvider);
+          if (mode === 'solve_direct') {
+              await processSolutionStream(stream, modelMessageIndex);
+          } else if (mode === 'solve_final_answer') {
+              await processFinalAnswerStream(stream, modelMessageIndex);
+          }
+          else {
+              await processRegularStream(stream, modelMessageIndex);
+          }
+      } catch (err: any) {
+           console.error("API call failed:", err);
+          const errorMsg = `Đã có lỗi xảy ra: ${err.message}. Vui lòng thử lại sau.`;
+          setError(errorMsg);
+          setMessages(prev => {
+              const updatedMessages = [...prev];
+              if (updatedMessages[modelMessageIndex]) {
+                  updatedMessages[modelMessageIndex].parts = [{ text: errorMsg }];
+                  updatedMessages[modelMessageIndex].isStreaming = false;
+              }
+              return updatedMessages;
+          });
+      } finally {
+          setIsLoading(false);
+      }
+  }, [educationalStage, difficultyLevel, messages, processSolutionStream, processFinalAnswerStream, processRegularStream, aiProvider]);
   
-    const handleSendMessage = async () => {
-        if (isLoading || (!input.trim() && !fileParts)) return;
-    
-        setIsLoading(true);
-        setError(null);
-    
-        const currentFileParts = fileParts || [];
-        const currentInput = input;
-    
-        // Reset inputs immediately for responsive UI
-        setInput('');
-        setUploadedFiles([]);
-        setFileParts(null);
-    
-        // Decide processing strategy
-        const isMultiPage = currentFileParts.length > 1;
-        const isStructuredMode = learningMode === 'solve_final_answer' || learningMode === 'solve_direct';
-    
-        if (isStructuredMode && isMultiPage) {
-            await processMultiPageRequest(currentFileParts, currentInput, learningMode);
-        } else {
-            const userMessage: ChatMessage = { id: `user-${Date.now()}`, role: 'user', parts: [] };
-            if (currentFileParts) userMessage.parts.push(...currentFileParts);
-            if (currentInput.trim()) userMessage.parts.push({ text: currentInput });
-            const newMessages = [...messages, userMessage];
-            
-            await processSingleRequest(newMessages, learningMode);
-        }
-    };
+  const handleSendMessage = useCallback(async () => {
+      if (isLoading || (!input.trim() && !fileParts)) return;
+  
+      const currentFileParts = fileParts || [];
+      const currentInput = input;
+  
+      setInput('');
+      setUploadedFiles([]);
+      setFileParts(null);
+  
+      const userMessage: ChatMessage = { id: `user-${Date.now()}`, role: 'user', parts: [] };
+      
+      if (currentFileParts.length > 0) {
+          userMessage.parts.push(...currentFileParts);
+      }
+      if (currentInput.trim()) {
+          userMessage.parts.push({ text: currentInput });
+      }
+      
+      if (userMessage.parts.length === 0) {
+          return;
+      }
+  
+      const messagesToSend = [...messages, userMessage];
+      const allMessagesWithUser = [...messages, userMessage];
+
+      const justSentFileWithoutPrompt = currentFileParts.length > 0 && !currentInput.trim();
+      const isInteractiveSolvingMode = learningMode === 'solve_socratic' || learningMode === 'solve_direct';
+      
+      setMessages(allMessagesWithUser);
+
+      if (justSentFileWithoutPrompt && isInteractiveSolvingMode) {
+          const modelQuestion: ChatMessage = {
+              id: `model-${Date.now()}`,
+              role: 'model',
+              parts: [{ text: 'Thầy đã nhận được đề bài rồi. Em muốn chúng ta cùng nhau giải quyết câu nào đầu tiên nhỉ?' }]
+          };
+          // Use a timeout to ensure the user message has rendered
+          setTimeout(() => setMessages(prev => [...prev, modelQuestion]), 10);
+
+      } else {
+          await processSingleRequest(allMessagesWithUser, learningMode);
+      }
+  }, [isLoading, input, fileParts, messages, learningMode, processSingleRequest]);
   
   if (isCameraOpen) {
     return <CameraCapture onCapture={handlePhotoTaken} onClose={() => setIsCameraOpen(false)} />;
@@ -817,6 +835,8 @@ const App: React.FC = () => {
             onOpenCustomTheme={() => setIsCustomThemeModalOpen(true)}
             learningMode={learningMode}
             setLearningMode={setLearningMode}
+            aiProvider={aiProvider}
+            setAiProvider={setAiProvider}
             selectedStage={educationalStage}
             setSelectedStage={setEducationalStage}
             selectedDifficulty={difficultyLevel}
@@ -836,9 +856,6 @@ const App: React.FC = () => {
                     messages.map((msg, index) => (
                       <ChatMessageComponent key={msg.id || index} message={msg} />
                     ))
-                  )}
-                  {isLoading && messages.length > 0 && messages[messages.length - 1]?.role === 'user' && (
-                    <ChatMessageComponent message={{ id: 'loading', role: 'model', parts: [], isStreaming: true }} />
                   )}
                   {error && (
                     <div className="text-red-500 text-center p-2">{error}</div>
