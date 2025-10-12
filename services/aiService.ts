@@ -1,16 +1,10 @@
 import { EducationalStage, DifficultyLevel, ChatMessage, LearningMode, AIProvider } from '../types';
-import { generateResponseStream as generateGeminiResponseStream } from './geminiService';
+import { generateGeminiResponseStream } from './geminiService';
 import { generateOpenAIResponseStream } from './openaiService';
 import { generateDeepSeekResponseStream } from './deepseekService';
 
-
 // Re-export generateImage for a single point of access
 export { generateImage } from './geminiService';
-
-// --- API Key Exports for DeepSeek and OpenAI ---
-// These are exposed for easier configuration and debugging
-export const OPENAI_API_KEY = import.meta.env.VITE_OPENAI_API_KEY;
-export const DEEPSEEK_API_KEY = import.meta.env.VITE_DEEPSEEK_API_KEY;
 
 // Helper to consume a stream and return the full string
 async function consumeStream(stream: AsyncGenerator<string>): Promise<string> {
@@ -27,25 +21,18 @@ async function* generateDeepThoughtResponseStream(
     systemInstruction: string
 ): AsyncGenerator<string> {
     const missingKeys: string[] = [];
-    // Vite exposes env vars prefixed with VITE_*
-    if (!import.meta.env.VITE_GEMINI_API_KEY) missingKeys.push("Google Gemini");
-    if (!import.meta.env.VITE_OPENAI_API_KEY) missingKeys.push("OpenAI");
-    if (!import.meta.env.VITE_DEEPSEEK_API_KEY) missingKeys.push("DeepSeek");
+    if (!process.env.API_KEY) missingKeys.push("Google Gemini");
+    if (!process.env.OPENAI_API_KEY) missingKeys.push("OpenAI");
+    if (!process.env.DEEPSEEK_API_KEY) missingKeys.push("DeepSeek");
 
     if (missingKeys.length > 0) {
-        yield `Lỗi: Chế độ \"Suy nghĩ sâu\" yêu cầu cấu hình khóa API cho ${missingKeys.join(', ')}. Vui lòng liên hệ quản trị viên.`;
+        yield `Lỗi: Chế độ "Suy nghĩ sâu" yêu cầu cấu hình khóa API cho ${missingKeys.join(', ')}. Vui lòng liên hệ quản trị viên.`;
         return;
     }
 
     // 1. Get responses from all three models in parallel
-    // Sử dụng giá trị mặc định cho stage, difficulty, mode khi tổng hợp
     const [geminiResponse, openAIResponse, deepSeekResponse] = await Promise.all([
-        consumeStream(generateGeminiResponseStream(
-            messages,
-            EducationalStage.HighSchool,
-            DifficultyLevel.Basic,
-            "solve_direct"
-        )).catch(e => `Lỗi Gemini: ${e.message}`),
+        consumeStream(generateGeminiResponseStream(messages, systemInstruction)).catch(e => `Lỗi Gemini: ${e.message}`),
         consumeStream(generateOpenAIResponseStream(messages, systemInstruction)).catch(e => `Lỗi OpenAI: ${e.message}`),
         consumeStream(generateDeepSeekResponseStream(messages, systemInstruction)).catch(e => `Lỗi DeepSeek: ${e.message}`),
     ]);
@@ -97,12 +84,10 @@ async function* generateDeepThoughtResponseStream(
     Mục tiêu là cung cấp cho người dùng câu trả lời tốt nhất có thể, tận dụng trí tuệ tập thể của cả ba mô hình.`;
 
     // 3. Use Gemini as the synthesizer and stream the final response
-    // Sử dụng giá trị mặc định cho stage, difficulty, mode khi tổng hợp
+    // Provide a dummy message to satisfy the API's `contents` requirement. The real instructions are in the system prompt.
     const finalStream = generateGeminiResponseStream(
-        [],
-        EducationalStage.HighSchool,
-        DifficultyLevel.Basic,
-        "solve_direct"
+        [{ role: 'user', parts: [{ text: 'Tổng hợp và tạo ra câu trả lời cuối cùng.' }] }],
+        synthesisSystemInstruction
     );
     for await (const chunk of finalStream) {
         yield chunk;
@@ -366,7 +351,6 @@ export const generateResponseStream = (
             return generateDeepThoughtResponseStream(messages, systemInstruction);
         case 'gemini':
         default:
-            // Truyền đủ 4 tham số cho Gemini
-            return generateGeminiResponseStream(messages, EducationalStage.HighSchool, DifficultyLevel.Basic, "solve_direct");
+            return generateGeminiResponseStream(messages, systemInstruction);
     }
 };
