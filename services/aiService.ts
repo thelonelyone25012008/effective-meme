@@ -5,7 +5,10 @@ import { generateDeepSeekResponseStream } from './deepseekService';
 
 // Re-export generateImage for a single point of access
 export { generateImage } from './geminiService';
-
+// --- API Key Exports for DeepSeek and OpenAI ---
+// These are exposed for easier configuration and debugging
+export const OPENAI_API_KEY = import.meta.env.VITE_OPENAI_API_KEY;
+export const DEEPSEEK_API_KEY = import.meta.env.VITE_DEEPSEEK_API_KEY;
 // Helper to consume a stream and return the full string
 async function consumeStream(stream: AsyncGenerator<string>): Promise<string> {
     let content = '';
