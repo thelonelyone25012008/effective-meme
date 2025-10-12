@@ -2,11 +2,13 @@ import { ChatMessage } from '../types';
 import { convertToOpenAIMessages } from './openaiService'; // Reuse the converter
 
 // Generates a response stream from DeepSeek's API
+
 export async function* generateDeepSeekResponseStream(
     messages: ChatMessage[],
     systemInstruction: string
 ): AsyncGenerator<string> {
-    const apiKey = process.env.DEEPSEEK_API_KEY;
+    // Use Vite's import.meta.env for client-side env variables
+    const apiKey = import.meta.env.VITE_DEEPSEEK_API_KEY;
     if (!apiKey) {
         yield "Lỗi: Khóa API của DeepSeek chưa được cấu hình. Vui lòng liên hệ quản trị viên.";
         return;
