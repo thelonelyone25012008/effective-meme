@@ -21,11 +21,13 @@ export const convertToOpenAIMessages = (messages: ChatMessage[]): any[] => {
 };
 
 // Generates a response stream from OpenAI's API
+
 export async function* generateOpenAIResponseStream(
     messages: ChatMessage[],
     systemInstruction: string
 ): AsyncGenerator<string> {
-    const apiKey = process.env.OPENAI_API_KEY;
+    // Use Vite's import.meta.env for client-side env variables
+    const apiKey = import.meta.env.VITE_OPENAI_API_KEY;
     if (!apiKey) {
         yield "Lỗi: Khóa API của OpenAI chưa được cấu hình. Vui lòng liên hệ quản trị viên.";
         return;
